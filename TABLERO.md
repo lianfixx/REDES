@@ -1,6 +1,6 @@
 # Tablero de la Matriz de Redes
 
-Generado el 2026-11-29 por `redes.py tablero`. No se edita a mano.
+Generado el 2026-11-30 por `redes.py tablero`. No se edita a mano.
 
 ## Pendiente de Emi
 
@@ -25,12 +25,11 @@ Generado el 2026-11-29 por `redes.py tablero`. No se edita a mano.
 
 | Día y hora | Red | Pieza | Skill | Estado |
 |---|---|---|---|---|
-| 2026-11-24 19:30 | tiktok | DOF 2: perdón de multas del SAT (video animado) | tiktok-studio | lista para aprobar |
-| 2026-11-25 13:00 | instagram | Carrusel · 4 herramientas | instagram-studio | idea |
-| 2026-11-26 19:00 | instagram | Reel 3 · Boletines (datos de ejemplo) | instagram-studio | idea |
-| 2026-11-26 19:30 | tiktok | Video 3 · Boletines | tiktok-studio | idea |
-| 2026-11-28 19:00 | instagram | Reel 4 · Vox, el estudio de video que construí (narrado con la voz de Emi) | instagram-studio | idea |
-| 2026-11-28 19:30 | tiktok | Video 4 · Vox | tiktok-studio | idea |
+| 2026-12-01 08:30 | linkedin | Documento de 8 láminas: herramientas que construí (tentativo: pendiente de foto y capturas reales de Emi) | linkedin-pro | idea |
+| 2026-12-01 19:00 | instagram | Reel 1 · Matriz | instagram-studio | idea |
+| 2026-12-01 19:30 | tiktok | Video 1 · Matriz | tiktok-studio | idea |
+| 2026-12-03 19:00 | instagram | Reel 2 · DOF | instagram-studio | idea |
+| 2026-12-03 19:30 | tiktok | Video 2 · DOF | tiktok-studio | idea |
 
 ## Próximas
 
