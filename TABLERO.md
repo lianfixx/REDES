@@ -1,6 +1,6 @@
 # Tablero de la Matriz de Redes
 
-Generado el 2026-12-03 por `redes.py tablero`. No se edita a mano.
+Generado el 2026-12-04 por `redes.py tablero`. No se edita a mano.
 
 ## Pendiente de Emi
 
@@ -33,8 +33,6 @@ Generado el 2026-12-03 por `redes.py tablero`. No se edita a mano.
 
 ## Próximas
 
-- 2026-12-03 19:00 · instagram · Reel 2 · DOF (idea)
-- 2026-12-03 19:30 · tiktok · Video 2 · DOF (idea)
 
 ## Ideas abiertas
 

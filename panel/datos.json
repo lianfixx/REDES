@@ -1,5 +1,5 @@
 {
- "generado": "2026-12-03",
+ "generado": "2026-12-04",
  "redes": {
   "x": {
    "skill": "x-viral",
@@ -686,33 +686,7 @@
    "semana": "2026-W49"
   }
  ],
- "proximas": [
-  {
-   "id": "ig-reel-dof",
-   "idea": "2026-11-13-lanzamiento",
-   "fecha": "2026-12-03T19:00:00-06:00",
-   "red": "instagram",
-   "skill": "instagram-studio",
-   "titulo": "Reel 2 · DOF",
-   "estado": "idea",
-   "minutos_emi": 20,
-   "productora": "editor-studio",
-   "semana": "2026-W49"
-  },
-  {
-   "id": "tt-dof",
-   "idea": "2026-11-13-lanzamiento",
-   "fecha": "2026-12-03T19:30:00-06:00",
-   "red": "tiktok",
-   "skill": "tiktok-studio",
-   "titulo": "Video 2 · DOF",
-   "estado": "idea",
-   "minutos_emi": 10,
-   "productora": "editor-studio",
-   "cuenta": "@emiliano_milla_",
-   "semana": "2026-W49"
-  }
- ],
+ "proximas": [],
  "pendientes_emi": [
   {
    "que": "Caduca YA CADUCÓ: The Economist resume la IA de 2027 en «aceleración, riesgos y reacción». En el derecho mexicano la reacción llegó antes que la aceleración: se prohíbe o se desconfía sin haberla usado. El riesgo no es el abogado que usa IA, sino el que firma sin verificar.",
