@@ -11,6 +11,9 @@
 //   PANEL_CLAVE   (opcional) contraseña fija; si no existe, vale la que Emi creó con el enlace de alta.
 //   CIFRADO       llave para cifrar las credenciales de X y LinkedIn (32+ caracteres al azar).
 //   CLAUDE_LLAVE  llave (32+ caracteres) para que las sesiones de Claude lean y dejen borradores; nunca aprueban ni publican.
+// Segundo factor (obligatorio desde el 15/12/2026): tras la contraseña se pide el código de 6 dígitos de una app de
+//   autenticación (TOTP, RFC 6238). La semilla se guarda cifrada con CIFRADO; los códigos de respaldo, solo su SHA-256.
+//   Sin segundo factor activo, la contraseña abre una sesión corta que solo sirve para activarlo.
 //                 Emi puede crear además una «llave de Claude automático» en Ajustes (se guarda solo su SHA-256) para las
 //                 revisiones programadas; vale lo mismo que CLAUDE_LLAVE y se revoca desde el panel.
 // Archivos (imágenes, videos y PDF): se suben al panel en partes de 4 MiB y se guardan en el Durable Object en trozos de
@@ -130,7 +133,8 @@ async function iguales(a, b) {
   return d === 0;
 }
 const SESION = "redes_sesion";
-const DIAS = 30;
+const HORAS = 24; // sesión completa: un día
+const MIN_PENDIENTE = 15; // sesión sin segundo factor: solo para activarlo
 // PBKDF2 a 100 000 vueltas (SHA-256): el máximo que admite Cloudflare Workers.
 async function pbkdf2(clave, sal) {
   const k = await crypto.subtle.importKey("raw", enc.encode(clave), "PBKDF2", false, ["deriveBits"]);
@@ -142,23 +146,99 @@ async function claveCorrecta(env, intento) {
   const c = await leer(env, "clave", null);
   return !!c && iguales(await pbkdf2(String(intento), c.sal), c.hash);
 }
-// La firma de la sesión incluye una «época»: cambiarla (Salir de todos lados) invalida todas las cookies.
+// La firma de la sesión incluye una «época» (Salir de todos lados) y la fecha en que se activó el segundo factor:
+// cambiar cualquiera de las dos invalida todas las cookies.
 async function llaveSesion(env) {
   const c = await leer(env, "clave", null);
   const epoca = await leer(env, "epoca", "0");
-  return `${env.PANEL_CLAVE || c?.hash || ""}·${env.CIFRADO || ""}·${epoca}·redes`;
+  const f2 = (await leer(env, "totp_estado", null))?.fecha || "sin2fa";
+  return `${env.PANEL_CLAVE || c?.hash || ""}·${env.CIFRADO || ""}·${epoca}·${f2}·redes`;
 }
-async function crearSesion(env) {
-  const vence = Date.now() + DIAS * 864e5;
-  return `${vence}.${hex(await hmac(await llaveSesion(env), String(vence)))}`;
+// Nivel «c»: entró con contraseña y segundo factor. Nivel «p»: solo contraseña, sin segundo factor activo todavía.
+async function crearSesion(env, nivel = "c") {
+  const vence = Date.now() + (nivel === "c" ? HORAS * 3600e3 : MIN_PENDIENTE * 60e3);
+  return `${vence}.${nivel}.${hex(await hmac(await llaveSesion(env), `${vence}.${nivel}`))}`;
 }
-async function sesionValida(request, env) {
-  if (!(await claveGuardada(env))) return false;
-  const m = (request.headers.get("Cookie") || "").match(new RegExp(`(?:^|;\\s*)${SESION}=([0-9]+)\\.([0-9a-f]{64})`));
-  if (!m || +m[1] < Date.now()) return false;
-  return iguales(m[2], hex(await hmac(await llaveSesion(env), m[1])));
+async function nivelSesion(request, env) {
+  if (!(await claveGuardada(env))) return null;
+  const m = (request.headers.get("Cookie") || "").match(new RegExp(`(?:^|;\\s*)${SESION}=([0-9]+)\\.([cp])\\.([0-9a-f]{64})`));
+  if (!m || +m[1] < Date.now()) return null;
+  if (!(await iguales(m[3], hex(await hmac(await llaveSesion(env), `${m[1]}.${m[2]}`))))) return null;
+  const activo = !!(await leer(env, "totp_estado", null));
+  if (m[2] === "c") return activo ? "c" : null;
+  return activo ? null : "p";
 }
+async function sesionValida(request, env) { return (await nivelSesion(request, env)) === "c"; }
 const cookie = (valor, edad) => `${SESION}=${valor}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${edad}`;
+const cookieSesion = async (env, nivel = "c") => cookie(await crearSesion(env, nivel), nivel === "c" ? HORAS * 3600 : MIN_PENDIENTE * 60);
+
+// ---------------------------------------------------------------- segundo factor (TOTP, RFC 6238: SHA-1, 6 dígitos, 30 s)
+
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+export function base32(bytes) {
+  let bits = 0, v = 0, out = "";
+  for (const b of bytes) { v = (v << 8) | b; bits += 8; while (bits >= 5) { out += B32[(v >>> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += B32[(v << (5 - bits)) & 31];
+  return out;
+}
+export function debase32(t) {
+  let bits = 0, v = 0; const out = [];
+  for (const ch of String(t).toUpperCase().replace(/[\s=-]/g, "")) {
+    const i = B32.indexOf(ch); if (i < 0) throw new Error("Semilla inválida.");
+    v = (v << 5) | i; bits += 5;
+    if (bits >= 8) { out.push((v >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return new Uint8Array(out);
+}
+export async function totp(semilla, paso) {
+  const msg = new Uint8Array(8); let x = paso;
+  for (let i = 7; i >= 0; i--) { msg[i] = x & 255; x = Math.floor(x / 256); }
+  const k = await crypto.subtle.importKey("raw", debase32(semilla), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const h = new Uint8Array(await crypto.subtle.sign("HMAC", k, msg));
+  const o = h[19] & 15;
+  const n = ((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+  return String(n % 1e6).padStart(6, "0");
+}
+const pasoActual = (ahora = Date.now()) => Math.floor(ahora / 30e3);
+const EMISOR = "Redes de Emi";
+const uriTotp = (semilla) => `otpauth://totp/${encodeURIComponent(EMISOR)}?secret=${semilla}&issuer=${encodeURIComponent(EMISOR)}&algorithm=SHA1&digits=6&period=30`;
+function codigosRespaldo() {
+  return Array.from({ length: 10 }, () => { const t = base32(crypto.getRandomValues(new Uint8Array(7))).slice(0, 10).toLowerCase(); return `${t.slice(0, 5)}-${t.slice(5)}`; });
+}
+const normalRespaldo = (c) => String(c).toLowerCase().replace(/[^a-z2-7]/g, "");
+// Comprueba un código de la app (±30 s, sin reusar el mismo) o uno de respaldo (se gasta al usarlo).
+// Devuelve { tipo: "app", paso } o { tipo: "respaldo", quedan }, o null si no sirve. Corre dentro del Durable Object: no hay dos comprobaciones a la vez.
+async function codigoCorrecto(env, codigo, semillaNueva = null) {
+  const c = String(codigo ?? "").trim();
+  const est = semillaNueva ? null : await leer(env, "totp_estado", null);
+  const semilla = semillaNueva || (est && (await leerSecreto(env, "totp"))?.semilla);
+  if (!semilla) return null;
+  if (/^\d{6}$/.test(c.replace(/\s/g, ""))) {
+    const d = c.replace(/\s/g, ""), p0 = pasoActual();
+    for (const p of [p0, p0 - 1, p0 + 1]) {
+      if (est && p <= (est.ultimo_paso || 0)) continue;
+      if (await iguales(await totp(semilla, p), d)) {
+        if (est) await guardar(env, "totp_estado", { ...est, ultimo_paso: p });
+        return { tipo: "app", paso: p };
+      }
+    }
+    return null;
+  }
+  if (!est || normalRespaldo(c).length !== 10) return null;
+  const h = await sha256hex(normalRespaldo(c));
+  const lista = est.respaldo || [];
+  let i = -1;
+  for (let j = 0; j < lista.length; j++) if (await iguales(lista[j], h)) i = j;
+  if (i < 0) return null;
+  lista.splice(i, 1);
+  await guardar(env, "totp_estado", { ...est, respaldo: lista });
+  await bitacora(env, "Emi", `Usó un código de respaldo (quedan ${lista.length})`);
+  return { tipo: "respaldo", quedan: lista.length };
+}
+async function nuevosRespaldos(env) {
+  const codigos = codigosRespaldo();
+  return { codigos, hashes: await Promise.all(codigos.map((c) => sha256hex(normalRespaldo(c)))) };
+}
 
 const LIMITE_MIN = 5, LIMITE_HORA = 20;
 const fallosLocales = new Map();
@@ -1298,7 +1378,10 @@ export async function api(request, env, url) {
   }
 
   // --- sesión
-  if (ruta === "/api/sesion" && metodo === "GET") return json({ editor: await sesionValida(request, env), configurado });
+  if (ruta === "/api/sesion" && metodo === "GET") {
+    const nivel = await nivelSesion(request, env);
+    return json({ editor: nivel === "c", falta2fa: nivel === "p", segundo_factor: !!(await leer(env, "totp_estado", null)), configurado });
+  }
   if (ruta === "/api/alta" && metodo === "POST") {
     if ((await claveGuardada(env)) || (await leer(env, "alta_usada", false))) return json({ error: "La contraseña ya existe. Este enlace ya no sirve." }, 409);
     if (!env.ALTA || !(await intentos(request, env, "estado"))) return json({ error: "Enlace inválido." }, 403);
@@ -1312,7 +1395,7 @@ export async function api(request, env, url) {
     await guardar(env, "clave", { sal, hash, fecha: ahoraISO() });
     await guardar(env, "alta_usada", true);
     await bitacora(env, "Emi", "Creó la contraseña del panel");
-    return json({ editor: true }, 200, { "Set-Cookie": cookie(await crearSesion(env), DIAS * 86400) });
+    return json({ editor: false, falta2fa: true }, 200, { "Set-Cookie": await cookieSesion(env, "p") });
   }
   if (ruta === "/api/entrar" && metodo === "POST") {
     if (!configurado) return json({ error: "El panel aún no tiene contraseña: usa tu enlace de alta." }, 503);
@@ -1322,10 +1405,67 @@ export async function api(request, env, url) {
       await new Promise((r) => setTimeout(r, 800));
       return json({ error: "Contraseña incorrecta." }, 401);
     }
-    return json({ editor: true }, 200, { "Set-Cookie": cookie(await crearSesion(env), DIAS * 86400) });
+    // Sin segundo factor activo: sesión corta que solo sirve para activarlo.
+    if (!(await leer(env, "totp_estado", null))) return json({ editor: false, falta2fa: true }, 200, { "Set-Cookie": await cookieSesion(env, "p") });
+    if (!String(cuerpo.codigo ?? "").trim()) return json({ error: "Escribe el código de tu app de autenticación.", pide_codigo: true }, 401);
+    if (!(await codigoCorrecto(env, cuerpo.codigo))) {
+      await intentos(request, env, "fallo");
+      await new Promise((r) => setTimeout(r, 800));
+      return json({ error: "Código incorrecto o ya usado. Espera el siguiente.", pide_codigo: true }, 401);
+    }
+    return json({ editor: true }, 200, { "Set-Cookie": await cookieSesion(env) });
   }
   if (ruta === "/api/salir" && metodo === "POST") return json({ editor: false }, 200, { "Set-Cookie": cookie("", 0) });
-  if (!(await sesionValida(request, env))) return json({ error: "Entra con tu contraseña." }, 401);
+
+  // --- activar el segundo factor (sesión corta de contraseña) o cambiarlo (sesión completa y código vigente)
+  if (ruta.startsWith("/api/2fa/") && metodo === "POST") {
+    const nivel = await nivelSesion(request, env);
+    if (!nivel) return json({ error: "Entra con tu contraseña." }, 401);
+    try {
+      if (ruta === "/api/2fa/preparar") {
+        if (nivel !== "p") return json({ error: "El segundo factor ya está activo." }, 409);
+        const semilla = base32(crypto.getRandomValues(new Uint8Array(20)));
+        await guardarSecreto(env, "totp_nuevo", { semilla, vence: Date.now() + 10 * 60e3 });
+        return json({ semilla, uri: uriTotp(semilla) });
+      }
+      if (ruta === "/api/2fa/activar") {
+        if (nivel !== "p") return json({ error: "El segundo factor ya está activo." }, 409);
+        if (!(await intentos(request, env, "estado"))) return json({ error: "Demasiados intentos. Espera un rato." }, 429, { "Retry-After": "60" });
+        const nuevo = await leerSecreto(env, "totp_nuevo").catch(() => null);
+        if (!nuevo || nuevo.vence < Date.now()) return json({ error: "El código QR venció. Vuelve a abrir este paso." }, 410);
+        const ok = await codigoCorrecto(env, cuerpo.codigo, nuevo.semilla);
+        if (!ok || ok.tipo !== "app") { await intentos(request, env, "fallo"); return json({ error: "Ese código no coincide. Revisa que la hora del teléfono sea automática." }, 401); }
+        const { codigos, hashes } = await nuevosRespaldos(env);
+        await guardarSecreto(env, "totp", { semilla: nuevo.semilla });
+        await borrar(env, "cred:totp_nuevo");
+        await guardar(env, "totp_estado", { fecha: ahoraISO(), ultimo_paso: ok.paso, respaldo: hashes });
+        await bitacora(env, "Emi", "Activó el segundo factor");
+        return json({ editor: true, respaldo: codigos }, 200, { "Set-Cookie": await cookieSesion(env) });
+      }
+      if (nivel !== "c") return json({ error: "Activa tu segundo factor.", falta2fa: true }, 403);
+      if (request.headers.get("Origin") !== url.origin) return json({ error: "Origen no permitido." }, 403);
+      if (!(await intentos(request, env, "estado"))) return json({ error: "Demasiados intentos. Espera un rato." }, 429, { "Retry-After": "60" });
+      if (!(await codigoCorrecto(env, cuerpo.codigo))) { await intentos(request, env, "fallo"); return json({ error: "Código incorrecto o ya usado." }, 401); }
+      if (ruta === "/api/2fa/respaldo") {
+        const { codigos, hashes } = await nuevosRespaldos(env);
+        await guardar(env, "totp_estado", { ...(await leer(env, "totp_estado", {})), respaldo: hashes });
+        await bitacora(env, "Emi", "Generó códigos de respaldo nuevos");
+        return json({ respaldo: codigos });
+      }
+      if (ruta === "/api/2fa/cambiar") {
+        // Cambiar de teléfono: borra la semilla, cierra todas las sesiones y deja una corta para activar la nueva.
+        await borrar(env, "cred:totp");
+        await borrar(env, "totp_estado");
+        await bitacora(env, "Emi", "Quitó el segundo factor para cambiar de teléfono");
+        return json({ editor: false, falta2fa: true }, 200, { "Set-Cookie": await cookieSesion(env, "p") });
+      }
+    } catch (e) { return json({ error: String(e.message || e) }, 400); }
+    return json({ error: "No encontrado." }, 404);
+  }
+
+  const nivel = await nivelSesion(request, env);
+  if (nivel === "p") return json({ error: "Activa tu segundo factor.", falta2fa: true }, 403);
+  if (nivel !== "c") return json({ error: "Entra con tu contraseña." }, 401);
 
   // --- Emi
   try {
@@ -1340,6 +1480,7 @@ export async function api(request, env, url) {
         enlaces: await leer(env, "enlaces", []), inspiracion: await leer(env, "inspiracion", []), bitacora: (await leer(env, "bitacora", [])).slice(0, 80),
         gasto_x: await leer(env, `gasto:x:${mes}`, { usd: 0, llamadas: [] }), tope_x: topeX(env), limite_x: limiteX(env), archivos: (await archivosDe(env)).map(resumenArchivo),
         llave_claude_auto: (await leer(env, "llave_claude_auto", null))?.fecha || null,
+        segundo_factor: await leer(env, "totp_estado", null).then((t) => (t ? { desde: t.fecha, respaldo: (t.respaldo || []).length } : null)),
         conexiones: { x: !!((await leer(env, "cred:x", null)) || (await leer(env, "cred:x2", null))), x_app: !!(await leer(env, "cred:x_app", null)), linkedin: !!(await leer(env, "cred:linkedin", null)), linkedin_app: !!(await leer(env, "cred:linkedin_app", null)),
           // Para subir archivos a X hace falta el permiso «media.write» (se pide al conectar desde el 13/11/2026).
           x_media: !!(await leer(env, "cred:x", null)) || /\bmedia\.write\b/.test((await leerSecreto(env, "x2").catch(() => null))?.scope || "") },

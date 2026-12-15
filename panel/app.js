@@ -6,7 +6,7 @@ const ZONA = "America/Mexico_City";
 const REDES = { x: "X", linkedin: "LinkedIn", instagram: "Instagram", tiktok: "TikTok", "instagram-historias": "Historias" };
 const ESPACIOS = { personal: "Personal", milla: "MILLA", castorena: "Castorena", pan: "PAN" };
 const API_PUBLICA = ["x", "linkedin"];
-const S = { datos: null, crecer: null, recursos: null, estado: null, editor: false, configurado: false };
+const S = { datos: null, crecer: null, recursos: null, estado: null, editor: false, configurado: false, falta2fa: false, segundo_factor: false };
 
 const fmt = (iso, o = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) =>
   iso ? new Intl.DateTimeFormat("es-MX", { timeZone: ZONA, ...o }).format(new Date(iso)) : "sin fecha";
@@ -39,15 +39,15 @@ async function api(ruta, cuerpo) {
   const r = await fetch(ruta, cuerpo === undefined ? { credentials: "same-origin" } :
     { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
   const j = await r.json().catch(() => ({ error: `Respuesta inválida (${r.status})` }));
-  if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+  if (!r.ok) { const e = new Error(j.error || `Error ${r.status}`); e.datos = j; throw e; }
   return j;
 }
 async function cargar(soloEstado = false) {
   const leer = (u) => fetch(u, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!soloEstado) [S.datos, S.crecer, S.recursos] = await Promise.all([leer("datos.json"), leer("crecimiento/redes.json"), leer("crecimiento/recursos.json")]);
-  try { const s = await api("/api/sesion"); S.editor = s.editor; S.configurado = s.configurado; } catch { S.editor = false; }
+  try { const s = await api("/api/sesion"); S.editor = s.editor; S.configurado = s.configurado; S.falta2fa = s.falta2fa; S.segundo_factor = s.segundo_factor; } catch { S.editor = false; S.falta2fa = false; }
   if (S.editor) { try { S.estado = await api("/api/estado"); } catch (e) { aviso(e.message); } } else S.estado = null;
-  $("#sesion").textContent = S.editor ? "Salir" : "Entrar";
+  $("#sesion").textContent = S.editor || S.falta2fa ? "Salir" : "Entrar";
 }
 
 // ---------------------------------------------------------------- reglas de texto (las mismas del Worker)
@@ -442,7 +442,11 @@ V.ajustes = (q) => {
       ${S.llaveMostrada ? `<p class="chico"><b>Cópiala ahora: no se vuelve a mostrar.</b></p><div class="fila"><input class="llave" id="llave-texto" readonly value="${esc(S.llaveMostrada)}" style="flex:1"><button class="boton acento" type="button" id="copiar-llave">Copiar</button></div>
         <p class="tenue chico">Pégala en el formulario seguro que te abre Claude en el chat. No la mandes por mensaje.</p>` : ""}
       <div class="fila" style="margin-top:12px"><button class="boton ${S.estado.llave_claude_auto ? "suave" : "acento"}" type="button" id="crear-llave">${S.estado.llave_claude_auto ? "Cambiar llave" : "Crear llave"}</button>${S.estado.llave_claude_auto ? `<button class="boton peligro" type="button" id="revocar-llave">Revocar</button>` : ""}</div></div>
-    <div><div class="tarjeta vidrio"><h2>Seguridad</h2><p class="tenue chico">Cierra la sesión en todos tus equipos.</p><button class="boton peligro" type="button" id="salir-todo">Salir de todos lados</button></div>
+    <div><div class="tarjeta vidrio"><div class="fila" style="justify-content:space-between"><h2>Seguridad</h2><span class="chip ok">segundo factor activo</span></div>
+      <p class="tenue chico">Entras con tu contraseña y el código de tu app de autenticación. La sesión dura un día.${S.estado.segundo_factor ? ` Activo desde el ${fmt(S.estado.segundo_factor.desde, { day: "numeric", month: "long", year: "numeric" })}. Te quedan ${S.estado.segundo_factor.respaldo} códigos de respaldo.` : ""}</p>
+      ${S.respaldoMostrado ? codigosHtml(S.respaldoMostrado) : ""}
+      <div class="fila" style="margin-top:12px"><button class="boton suave" type="button" id="respaldo-nuevo">Códigos de respaldo nuevos</button><button class="boton suave" type="button" id="cambiar-telefono">Cambiar de teléfono</button></div>
+      <p class="tenue chico" style="margin-top:14px">Cierra la sesión en todos tus equipos.</p><button class="boton peligro" type="button" id="salir-todo">Salir de todos lados</button></div>
     <div class="tarjeta vidrio seccion"><h2>Apariencia</h2><div class="fila"><button class="boton suave" data-tema="light">Blanco</button><button class="boton suave" data-tema="dark">Negro</button><button class="boton suave" data-tema="">Automático</button></div></div></div></div>`;
 };
 
@@ -463,7 +467,7 @@ let vistaActual = "hoy";
 function pintar() {
   const [ruta, q] = (location.hash.slice(1) || "hoy").split("?");
   const [vista, arg] = ruta.split("/");
-  if (vista !== "ajustes") S.llaveMostrada = null;
+  if (vista !== "ajustes") { S.llaveMostrada = null; S.respaldoMostrado = null; }
   vistaActual = vista;
   document.querySelectorAll("nav a").forEach((a) => (a.getAttribute("href") === `#${vista === "pieza" ? "piezas" : vista}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   $("#vista").innerHTML = (V[vista] || V.hoy)(arg || q, q);
@@ -589,6 +593,18 @@ function conectar(vista, arg) {
   $("#conectar-x")?.addEventListener("click", (ev) => accion(ev, async () => { const r = await api("/api/x/conectar", {}); location.href = r.url; }, false));
   $("#llaves-li")?.addEventListener("submit", (ev) => accion(ev, async () => { await api("/api/llaves/linkedin-app", Object.fromEntries(new FormData(ev.target))); aviso("App de LinkedIn guardada."); }));
   $("#conectar-li")?.addEventListener("click", (ev) => accion(ev, async () => { const r = await api("/api/linkedin/conectar", {}); location.href = r.url; }, false));
+  $("#respaldo-nuevo")?.addEventListener("click", (ev) => accion(ev, async () => {
+    const codigo = await pedirCodigo("Códigos de respaldo nuevos", "Los anteriores dejan de servir.");
+    if (!codigo) return;
+    S.respaldoMostrado = (await api("/api/2fa/respaldo", { codigo })).respaldo;
+  }));
+  $("#cambiar-telefono")?.addEventListener("click", (ev) => accion(ev, async () => {
+    const codigo = await pedirCodigo("Cambiar de teléfono", "Se cierran tus sesiones y enseguida escaneas el código nuevo con el otro teléfono.");
+    if (!codigo) return;
+    await api("/api/2fa/cambiar", { codigo });
+    await cargar(true); pintar(); await activar2fa();
+  }, false));
+  $("#copiar-respaldo")?.addEventListener("click", async () => { await navigator.clipboard.writeText(S.respaldoMostrado.join("\n")); aviso("Códigos copiados."); });
   $("#salir-todo")?.addEventListener("click", (ev) => accion(ev, async () => { if (!confirm("¿Cerrar la sesión en todos tus equipos?")) return; await api("/api/salir-todo", {}); aviso("Listo."); }));
   $("#agregar-suelto")?.addEventListener("click", () => $("#archivo-suelto").click());
   $("#archivo-suelto")?.addEventListener("change", async (ev) => {
@@ -672,18 +688,72 @@ setInterval(async () => {
   await cargar(true);
   if (JSON.stringify(S.estado) !== antes) { const y = scrollY; pintar(); scrollTo(0, y); }
 }, 20000);
+const campoCodigo = (oculto = false) => `<div id="campo-codigo"${oculto ? " hidden" : ""}><label>Código de tu app de autenticación</label>
+  <input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="123456" spellcheck="false">
+  <p class="tenue chico">Si no tienes el teléfono, escribe uno de tus códigos de respaldo.</p></div>`;
 async function entrar() {
+  if (S.falta2fa) return activar2fa();
   const d = $("#dialogo");
   d.innerHTML = `<form method="dialog" id="f-entrar"><h2>Entrar</h2><label>Contraseña</label><input type="password" name="clave" autocomplete="current-password" required autofocus>
+    ${campoCodigo(!S.segundo_factor)}
     <div class="fila" style="margin-top:14px"><button class="boton" value="ok">Entrar</button><button class="boton suave" value="no" formnovalidate>Cancelar</button></div></form>`;
   d.showModal();
   $("#f-entrar").addEventListener("submit", async (ev) => {
     if (ev.submitter?.value !== "ok") return;
     ev.preventDefault();
-    try { await api("/api/entrar", { clave: ev.target.clave.value }); d.close(); await cargar(); pintar(); aviso("Listo."); } catch (e) { aviso(e.message); }
+    const f = ev.target;
+    try {
+      const r = await api("/api/entrar", { clave: f.clave.value, codigo: f.codigo.value });
+      d.close(); await cargar(); pintar();
+      if (r.falta2fa) return activar2fa();
+      aviso("Listo.");
+    } catch (e) {
+      if (e.datos?.pide_codigo) { $("#campo-codigo").hidden = false; f.codigo.value = ""; f.codigo.focus(); }
+      aviso(e.message);
+    }
   });
 }
-$("#sesion").addEventListener("click", async () => { if (S.editor) { await api("/api/salir", {}); await cargar(); pintar(); } else entrar(); });
+// Pide un código vigente (o de respaldo) para confirmar un cambio de seguridad. Devuelve el texto o null.
+function pedirCodigo(titulo, nota) {
+  const d = $("#dialogo");
+  d.innerHTML = `<form method="dialog" id="f-codigo"><h2>${esc(titulo)}</h2><p class="tenue chico">${esc(nota)}</p>${campoCodigo()}
+    <div class="fila" style="margin-top:14px"><button class="boton acento" value="ok">Seguir</button><button class="boton suave" value="no" formnovalidate>Cancelar</button></div></form>`;
+  d.showModal();
+  $("#f-codigo").codigo.focus();
+  return new Promise((listo) => d.addEventListener("close", () => listo(d.returnValue === "ok" ? $("#f-codigo")?.codigo.value.trim() || null : null), { once: true }));
+}
+const codigosHtml = (lista) => `<p class="chico" style="margin-top:12px"><b>Guárdalos ahora en un lugar seguro: no se vuelven a mostrar.</b> Cada uno sirve una sola vez si no tienes el teléfono.</p>
+  <ol class="codigos">${lista.map((c) => `<li>${esc(c)}</li>`).join("")}</ol><button class="boton suave" type="button" id="copiar-respaldo">Copiar</button>`;
+// Activar el segundo factor: QR para la app, código de comprobación y códigos de respaldo.
+async function activar2fa() {
+  const d = $("#dialogo");
+  let prep;
+  try { prep = await api("/api/2fa/preparar", {}); } catch (e) { aviso(e.message); await cargar(); pintar(); return; }
+  const { qrSvg } = await import("./qr.js");
+  const grupos = prep.semilla.match(/.{1,4}/g).join(" ");
+  d.innerHTML = `<form id="f-2fa"><h2>Activa tu segundo factor</h2>
+    <p class="tenue chico">Desde hoy el panel pide, además de tu contraseña, un código de 6 dígitos que cambia cada 30 segundos.</p>
+    <ol class="pasos chico"><li>Abre tu app de autenticación (Contraseñas de iPhone, Google Authenticator, 1Password o Authy).</li><li>Escanea este código.</li><li>Escribe los 6 dígitos que te muestra.</li></ol>
+    <div class="qr">${qrSvg(prep.uri)}</div>
+    <p class="tenue chico">¿No puedes escanear? <a href="${esc(prep.uri)}">Ábrelo en la app</a> o escribe esta clave a mano.</p>
+    <p><code class="semilla">${esc(grupos)}</code></p>
+    <label>Código de 6 dígitos</label><input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\\d{6}" required autofocus>
+    <div class="fila" style="margin-top:14px"><button class="boton acento">Activar</button><button class="boton suave" type="button" id="cancelar-2fa">Ahora no</button></div></form>`;
+  if (!d.open) d.showModal();
+  $("#cancelar-2fa").addEventListener("click", () => d.close());
+  $("#f-2fa").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const b = ev.submitter; if (b) b.disabled = true;
+    try {
+      const r = await api("/api/2fa/activar", { codigo: ev.target.codigo.value.trim() });
+      d.innerHTML = `<div><h2>Segundo factor activo</h2>${codigosHtml(r.respaldo)}
+        <div class="fila" style="margin-top:14px"><button class="boton acento" type="button" id="listo-2fa">Ya los guardé</button></div></div>`;
+      $("#copiar-respaldo").addEventListener("click", async () => { await navigator.clipboard.writeText(r.respaldo.join("\n")); aviso("Códigos copiados."); });
+      $("#listo-2fa").addEventListener("click", async () => { d.close(); await cargar(); pintar(); aviso("Listo."); });
+    } catch (e) { aviso(e.message); if (b) b.disabled = false; }
+  });
+}
+$("#sesion").addEventListener("click", async () => { if (S.editor || S.falta2fa) { await api("/api/salir", {}); await cargar(); pintar(); } else entrar(); });
 function tema() { let t = null; try { t = localStorage.getItem("tema"); } catch {} t ? document.documentElement.setAttribute("data-theme", t) : document.documentElement.removeAttribute("data-theme"); }
 async function alta(token) {
   const d = $("#dialogo");
@@ -696,7 +766,7 @@ async function alta(token) {
     ev.preventDefault();
     const f = ev.target;
     if (f.clave.value !== f.otra.value) return aviso("No coinciden.");
-    try { await api("/api/alta", { alta: token, clave: f.clave.value }); d.close(); history.replaceState(null, "", "#hoy"); await cargar(); pintar(); aviso("Listo."); } catch (e) { aviso(e.message); }
+    try { await api("/api/alta", { alta: token, clave: f.clave.value }); d.close(); history.replaceState(null, "", "#hoy"); await cargar(); pintar(); await activar2fa(); } catch (e) { aviso(e.message); }
   });
 }
 window.addEventListener("hashchange", pintar);
@@ -705,4 +775,5 @@ const altaToken = location.hash.startsWith("#alta=") ? location.hash.slice(6) : 
 if (altaToken) history.replaceState(null, "", "#hoy");
 await cargar();
 pintar();
-if (altaToken && !S.editor) alta(altaToken);
+if (altaToken && !S.editor && !S.falta2fa) alta(altaToken);
+else if (S.falta2fa) activar2fa();

@@ -2,6 +2,15 @@
 
 Lo más reciente arriba. Formato en `ia/PROTOCOLO.md`, sección 3.
 
+## 2026-12-15 · Segundo factor obligatorio y sesión de un día
+
+- Agente: Claude Code (claude-opus-5-5), tarea «Llevar segundo factor y revisión completa a tus otros paneles» del canal indep-castorena
+- Solicitud: Emi, 15/12/2026, en Claude Duet: pidió llevar a sus otros paneles el segundo factor y la revisión del Panel de la firma; a la propuesta (Redes primero, segundo factor obligatorio y sesión de un día) respondió «sí».
+- Cambios: después de la contraseña el panel pide el código de 6 dígitos de una app de autenticación (TOTP, RFC 6238, SHA-1, 30 s, ±1 paso, sin reusar el mismo). Sin segundo factor activo, la contraseña abre una sesión de 15 minutos que solo sirve para activarlo: QR (`panel/qr.js`, librería de Kazuhiko Arase, MIT), clave para escribir a mano, código de comprobación y 10 códigos de respaldo de un solo uso. La semilla se guarda cifrada con `CIFRADO`; los respaldos, solo como SHA-256. La sesión completa pasa de 30 días a 24 horas y su firma incluye la fecha de activación, así que activarlo o cambiar de teléfono cierra todas las sesiones. Ajustes muestra desde cuándo está activo y cuántos respaldos quedan, y permite respaldos nuevos y cambiar de teléfono con un código vigente. Los códigos mal escritos cuentan para el límite de intentos. La llave de Claude y la publicación programada no cambian.
+- Archivos: `worker/index.js`, `worker/prueba.mjs`, `panel/app.js`, `panel/estilo.css`, `panel/qr.js`, `skills/matriz-redes/references/panel.md`, este registro.
+- Verificación: `node worker/prueba.mjs` → aprobado (42 pruebas, 4 nuevas, con los vectores del RFC 6238); `python3 tools/armar.py` → aprobado.
+- Pendiente: que Emi escanee el código la próxima vez que entre.
+
 ## 2026-11-25 · .gitignore excluye archivos .env
 
 - Agente: claude.ai (sesión en la nube desde Claude in Chrome, claude-opus-5-5)

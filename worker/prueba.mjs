@@ -1,6 +1,6 @@
 // Pruebas del Worker sin red ni Cloudflare: node worker/prueba.mjs
 import assert from "node:assert/strict";
-import W, { xVolver, guardarSecreto, leerSecreto, firmaOAuth1, revisarTexto, largoX, huella, publicar, tic, autoriaIA, escaparLinkedIn, parecido, revisarArchivos, metaInspiracion } from "./index.js";
+import W, { totp, base32, debase32, xVolver, guardarSecreto, leerSecreto, firmaOAuth1, revisarTexto, largoX, huella, publicar, tic, autoriaIA, escaparLinkedIn, parecido, revisarArchivos, metaInspiracion } from "./index.js";
 
 let ok = 0;
 const t = async (n, f) => { await f(); ok++; console.log("✓", n); };
@@ -11,9 +11,28 @@ const O = "https://redes.test";
 const req = (ruta, cuerpo, h = {}) => new Request(O + ruta, cuerpo === undefined ? { headers: h } :
   { method: "POST", headers: { "Content-Type": "application/json", Origin: O, ...h }, body: JSON.stringify(cuerpo) });
 const llamar = (env) => async (r) => { const res = await W.fetch(r, env); return { s: res.status, j: await res.json().catch(() => null), h: res.headers }; };
+const conIp = (f, ip) => (r) => { const h = new Headers(r.headers); h.set("CF-Connecting-IP", ip); return f(new Request(r, { headers: h })); };
+const galletaDe = (r) => r.h.get("Set-Cookie").split(";")[0];
+const pasoHoy = () => Math.floor(Date.now() / 30e3);
+// Entra con contraseña y segundo factor. La primera vez lo activa; después usa el código vigente
+// (en pruebas se olvida el último paso usado para poder entrar varias veces en el mismo medio minuto).
+async function galleta(env) {
+  const c = llamar(env);
+  if (!env.ALMACEN.m.get("totp_estado")) {
+    const p = galletaDe(await c(req("/api/entrar", { clave: "clave-de-prueba" })));
+    const { semilla } = (await c(req("/api/2fa/preparar", {}, { Cookie: p }))).j;
+    env._semilla = semilla;
+    const r = await c(req("/api/2fa/activar", { codigo: await totp(semilla, pasoHoy()) }, { Cookie: p }));
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    return galletaDe(r);
+  }
+  const e = JSON.parse(env.ALMACEN.m.get("totp_estado")); e.ultimo_paso = 0; env.ALMACEN.m.set("totp_estado", JSON.stringify(e));
+  const r = await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: await totp(env._semilla, pasoHoy()) }));
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  return galletaDe(r);
+}
 async function sesion(env) {
-  const r = await llamar(env)(req("/api/entrar", { clave: "clave-de-prueba" }));
-  const g = r.h.get("Set-Cookie").split(";")[0];
+  const g = await galleta(env);
   return (ruta, cuerpo) => llamar(env)(req(ruta, cuerpo, { Cookie: g }));
 }
 const llavesX = { api_key: "k".repeat(20), api_secret: "s".repeat(20), access_token: "t".repeat(20), access_secret: "u".repeat(20) };
@@ -53,12 +72,86 @@ await t("sesión: sin contraseña no hay datos; otro origen o sin Origin no escr
   assert.equal((await c(req("/api/entrar", { clave: "mala" }))).s, 401);
   const S = await sesion(env);
   assert.equal((await S("/api/estado")).s, 200);
-  const g = (await c(req("/api/entrar", { clave: "clave-de-prueba" }))).h.get("Set-Cookie").split(";")[0];
+  const g = await galleta(env);
   assert.equal((await c(req("/api/pieza", { red: "x", texto: "hola" }, { Cookie: g, Origin: "https://malo.test" }))).s, 403);
   const sinOrigen = new Request(O + "/api/pieza", { method: "POST", headers: { "Content-Type": "application/json", Cookie: g }, body: "{}" });
   assert.equal((await c(sinOrigen)).s, 403);
   await S("/api/salir-todo", {});
   assert.equal((await c(req("/api/estado", undefined, { Cookie: g }))).s, 401, "salir de todos lados invalida la cookie");
+});
+
+await t("TOTP igual a los vectores del RFC 6238 (SHA-1) y base32 de ida y vuelta", async () => {
+  const semilla = base32(new TextEncoder().encode("12345678901234567890"));
+  assert.equal(semilla, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+  assert.equal(await totp(semilla, 1), "287082");
+  assert.equal(await totp(semilla, Math.floor(1111111109 / 30)), "081804");
+  assert.equal(await totp(semilla, Math.floor(1234567890 / 30)), "005924");
+  assert.equal(await totp(semilla, Math.floor(20000000000 / 30)), "353130");
+  const b = crypto.getRandomValues(new Uint8Array(20));
+  assert.deepEqual([...debase32(base32(b))], [...b]);
+});
+
+await t("segundo factor obligatorio: sin él solo se puede activar; con él la contraseña sola no entra", async () => {
+  const env = nuevoEnv(), c = conIp(llamar(env), "10.0.0.21");
+  const r0 = await c(req("/api/entrar", { clave: "clave-de-prueba" }));
+  assert.equal(r0.s, 200); assert.equal(r0.j.editor, false); assert.equal(r0.j.falta2fa, true);
+  const p = galletaDe(r0);
+  assert.match(r0.h.get("Set-Cookie"), /Max-Age=900/, "la sesión sin segundo factor dura 15 minutos");
+  assert.equal((await c(req("/api/estado", undefined, { Cookie: p }))).s, 403, "sin segundo factor no hay datos");
+  assert.equal((await c(req("/api/pieza", { red: "x", texto: "hola" }, { Cookie: p }))).s, 403);
+  assert.deepEqual((await c(req("/api/sesion", undefined, { Cookie: p }))).j, { editor: false, falta2fa: true, segundo_factor: false, configurado: true });
+  const prep = (await c(req("/api/2fa/preparar", {}, { Cookie: p }))).j;
+  assert.match(prep.semilla, /^[A-Z2-7]{32}$/);
+  assert.ok(prep.uri.startsWith("otpauth://totp/Redes%20de%20Emi?secret=" + prep.semilla));
+  assert.ok(!env.ALMACEN.m.get("cred:totp_nuevo").includes(prep.semilla), "la semilla se guarda cifrada");
+  assert.equal((await c(req("/api/2fa/activar", { codigo: "000000" }, { Cookie: p }))).s, 401);
+  const paso = pasoHoy();
+  const act = await c(req("/api/2fa/activar", { codigo: await totp(prep.semilla, paso) }, { Cookie: p }));
+  assert.equal(act.s, 200); assert.equal(act.j.editor, true); assert.equal(act.j.respaldo.length, 10);
+  assert.match(act.h.get("Set-Cookie"), /Max-Age=86400/, "la sesión completa dura un día");
+  const g = galletaDe(act);
+  assert.equal((await c(req("/api/estado", undefined, { Cookie: g }))).s, 200);
+  assert.equal((await c(req("/api/estado", undefined, { Cookie: p }))).s, 401, "la cookie sin segundo factor muere al activarlo");
+  const guardado = env.ALMACEN.m.get("totp_estado") + env.ALMACEN.m.get("cred:totp");
+  assert.ok(!guardado.includes(prep.semilla) && !act.j.respaldo.some((x) => guardado.includes(x.replace("-", ""))), "semilla cifrada y respaldos solo como huella");
+  assert.equal((await c(req("/api/2fa/preparar", {}, { Cookie: g }))).s, 409, "no se puede preparar otro encima");
+  // La contraseña sola ya no entra; el mismo código no se reusa; un código vigente sí.
+  assert.equal((await c(req("/api/entrar", { clave: "clave-de-prueba" }))).j.pide_codigo, true);
+  assert.equal((await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: await totp(prep.semilla, paso) }))).s, 401, "sin reusar el mismo código");
+  assert.equal((await c(req("/api/entrar", { clave: "mala", codigo: await totp(prep.semilla, paso + 1) }))).s, 401);
+  const r1 = await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: await totp(prep.semilla, paso + 1) }));
+  assert.equal(r1.s, 200); assert.equal(r1.j.editor, true);
+  assert.equal((await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: await totp(prep.semilla, paso + 5) }))).s, 401, "fuera de la ventana de ±30 s");
+  // Código de respaldo: sirve una sola vez y con o sin guion.
+  const rs = act.j.respaldo[0];
+  const r2 = await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: rs.toUpperCase().replace("-", " ") }));
+  assert.equal(r2.s, 200, JSON.stringify(r2.j));
+  assert.equal((await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: rs }))).s, 401, "el respaldo se gasta");
+  assert.equal(JSON.parse(env.ALMACEN.m.get("totp_estado")).respaldo.length, 9);
+  const est = (await c(req("/api/estado", undefined, { Cookie: g }))).j.segundo_factor;
+  assert.equal(est.respaldo, 9); assert.ok(est.desde);
+});
+
+await t("segundo factor: respaldos nuevos y cambio de teléfono piden un código vigente", async () => {
+  const env = nuevoEnv(), c = conIp(llamar(env), "10.0.0.22"), g = await galleta(env);
+  assert.equal((await c(req("/api/2fa/respaldo", { codigo: "123456" }, { Cookie: g }))).s, 401);
+  const e = JSON.parse(env.ALMACEN.m.get("totp_estado")); e.ultimo_paso = 0; env.ALMACEN.m.set("totp_estado", JSON.stringify(e));
+  const nr = await c(req("/api/2fa/respaldo", { codigo: await totp(env._semilla, pasoHoy()) }, { Cookie: g }));
+  assert.equal(nr.s, 200); assert.equal(nr.j.respaldo.length, 10);
+  const cam = await c(req("/api/2fa/cambiar", { codigo: nr.j.respaldo[3] }, { Cookie: g }));
+  assert.equal(cam.s, 200); assert.equal(cam.j.falta2fa, true);
+  assert.equal((await c(req("/api/estado", undefined, { Cookie: g }))).s, 401, "cambiar de teléfono cierra todas las sesiones");
+  assert.ok(!env.ALMACEN.m.get("cred:totp") && !env.ALMACEN.m.get("totp_estado"));
+  const p = galletaDe(cam);
+  const prep = (await c(req("/api/2fa/preparar", {}, { Cookie: p }))).j;
+  assert.equal((await c(req("/api/2fa/activar", { codigo: await totp(prep.semilla, pasoHoy()) }, { Cookie: p }))).s, 200);
+  assert.equal((await c(req("/api/2fa/cambiar", { codigo: "1" }, { Cookie: p, Origin: "https://malo.test" }))).s, 403);
+});
+
+await t("segundo factor: los intentos fallidos de código cuentan para el límite", async () => {
+  const env = nuevoEnv(), c = conIp(llamar(env), "10.0.0.23"); await galleta(env);
+  for (let i = 0; i < 5; i++) await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: "000000" }));
+  assert.equal((await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: await totp(env._semilla, pasoHoy() + 1) }))).s, 429);
 });
 
 await t("aprobación: la invalidan texto, red y fecha; no se reaprueba lo publicado", async () => {
@@ -321,7 +414,7 @@ async function subirArchivoPrueba(env, S, nombre, tipo, u8, extra = {}) {
   const a = (await S("/api/archivo", { nombre, tipo, bytes: u8.byteLength, ...extra })).j;
   assert.ok(a.id, JSON.stringify(a));
   for (let n = 0; n < a.partes; n++) {
-    const g = (await llamar(env)(req("/api/entrar", { clave: "clave-de-prueba" }))).h.get("Set-Cookie").split(";")[0];
+    const g = await galleta(env);
     const r = await W.fetch(new Request(`${O}/api/archivo/${a.id}/${n}`, { method: "PUT", headers: { Cookie: g, Origin: O, "Content-Type": "application/octet-stream" }, body: u8.slice(n * a.parte, Math.min(u8.byteLength, (n + 1) * a.parte)) }), env);
     assert.equal(r.status, 200, await r.clone().text());
   }
@@ -333,7 +426,7 @@ await t("archivos: suben en partes, se leen con Range, se validan por red y camb
   const id = await subirArchivoPrueba(env, S, "video final.mp4", "video/mp4", u8, { duracion: 58 });
   const est = (await S("/api/estado")).j.archivos.find((a) => a.id === id);
   assert.equal(est.estado, "listo"); assert.equal(est.partes, 3);
-  const g = (await c(req("/api/entrar", { clave: "clave-de-prueba" }))).h.get("Set-Cookie").split(";")[0];
+  const g = await galleta(env);
   const r = await W.fetch(new Request(`${O}/api/archivo/${id}`, { headers: { Cookie: g, Range: `bytes=${4 * MiB - 2}-${4 * MiB + 1}` } }), env);
   assert.equal(r.status, 206); assert.equal(r.headers.get("Content-Range"), `bytes ${4 * MiB - 2}-${4 * MiB + 1}/${u8.byteLength}`);
   assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [...u8.slice(4 * MiB - 2, 4 * MiB + 2)]);

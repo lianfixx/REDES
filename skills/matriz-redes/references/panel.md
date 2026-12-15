@@ -10,7 +10,9 @@ Cloudflare Worker (`worker/index.js`) con el panel (`panel/`). Se publica solo c
 
 ## Seguridad
 
-- Contraseña de Emi: la crea él una sola vez con un enlace de alta (`ALTA`); se guarda como PBKDF2. Sesión de 30 días en cookie `HttpOnly`, `Secure`, `SameSite=Strict`; 5 fallos por minuto o 20 por hora bloquean la IP (Durable Object).
+- Contraseña de Emi: la crea él una sola vez con un enlace de alta (`ALTA`); se guarda como PBKDF2. 5 fallos por minuto o 20 por hora bloquean la IP (Durable Object); los códigos mal escritos cuentan igual.
+- Segundo factor obligatorio desde el 15/12/2026: después de la contraseña se pide el código de 6 dígitos de su app de autenticación (TOTP, RFC 6238). Sin él activo, la contraseña abre una sesión de 15 minutos que solo sirve para activarlo (QR, código de comprobación y 10 códigos de respaldo que se muestran una vez). La semilla se guarda cifrada con `CIFRADO` y los respaldos solo como SHA-256; un código de la app no se reusa y cada respaldo sirve una vez. Sesión completa de 24 horas en cookie `HttpOnly`, `Secure`, `SameSite=Strict`.
+- En Ajustes, con un código vigente: «Códigos de respaldo nuevos» (anula los anteriores) y «Cambiar de teléfono» (borra la semilla, cierra todas las sesiones y pide activarlo de nuevo). Si Emi pierde el teléfono y los respaldos, solo una sesión con acceso al repositorio y a Cloudflare puede quitar `totp_estado` del Durable Object.
 - X se conecta con OAuth 2.0 + PKCE (Client ID y Secret de la consola nueva; el panel obtiene y renueva solo el token de acceso, que dura ~2 h, y guarda el de actualización, que rota; si la renovación falla, se borra y pide reconectar) o con las 4 llaves de OAuth 1.0a si la consola las da. URL de retorno: `/api/x/volver`.
 - Llaves de X y LinkedIn: se pegan una vez en Ajustes, se guardan cifradas (AES-GCM, llave `CIFRADO`) y nunca vuelven al navegador.
 - Solo se publica lo aprobado con la misma huella, que cubre **texto, red, fecha y archivo**: si cualquiera cambia, hay que volver a aprobar. El servidor revisa otra vez el texto (autoría de IA con variantes, despacho, anzuelos, largo) y rechaza aprobar un texto casi igual al de otra red.
