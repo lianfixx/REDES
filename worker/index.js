@@ -205,7 +205,8 @@ const uriTotp = (semilla) => `otpauth://totp/${encodeURIComponent(EMISOR)}?secre
 function codigosRespaldo() {
   return Array.from({ length: 10 }, () => { const t = base32(crypto.getRandomValues(new Uint8Array(7))).slice(0, 10).toLowerCase(); return `${t.slice(0, 5)}-${t.slice(5)}`; });
 }
-const normalRespaldo = (c) => String(c).toLowerCase().replace(/[^a-z2-7]/g, "");
+// Acepta el código como sea que lo escriba: mayúsculas, espacios, guiones, y 0, 1 u 8 en lugar de o, l o b.
+const normalRespaldo = (c) => String(c).toLowerCase().replace(/0/g, "o").replace(/1/g, "l").replace(/8/g, "b").replace(/[^a-z2-7]/g, "");
 // Comprueba un código de la app (±30 s, sin reusar el mismo) o uno de respaldo (se gasta al usarlo).
 // Devuelve { tipo: "app", paso } o { tipo: "respaldo", quedan }, o null si no sirve. Corre dentro del Durable Object: no hay dos comprobaciones a la vez.
 async function codigoCorrecto(env, codigo, semillaNueva = null) {

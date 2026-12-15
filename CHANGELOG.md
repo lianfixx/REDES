@@ -2,6 +2,15 @@
 
 Lo más reciente arriba. Formato en `ia/PROTOCOLO.md`, sección 3.
 
+## 2026-12-15 · Revisión botón por botón y guía del panel
+
+- Agente: Claude Code (claude-opus-5-5), tarea «Llevar segundo factor y revisión completa a tus otros paneles» del canal indep-castorena
+- Solicitud: Emi, 15/12/2026, en Claude Duet: el mismo estándar del Panel de la firma (revisión botón por botón, guía de uso y skill al día) para Redes; respondió «sí».
+- Cambios: se tocaron los 68 controles de las 8 secciones y de cada pieza en una copia local con datos ficticios, sin errores de código. «Copiar» ya avisa si el navegador no deja copiar y usa el método viejo como respaldo. Los códigos de respaldo aceptan 0, 1 u 8 en lugar de o, l o b. Nueva guía `docs/GUIA-PANEL.md`.
+- Archivos: `panel/app.js`, `worker/index.js`, `worker/prueba.mjs`, `docs/GUIA-PANEL.md`, `skills/matriz-redes/references/panel.md`, este registro.
+- Verificación: `node worker/prueba.mjs` → aprobado (42 pruebas; la de respaldos ahora cubre 0, 1 y 8); `python3 tools/armar.py` → aprobado; recorrido automático del panel en navegador con datos ficticios.
+- Pendiente: nada.
+
 ## 2026-12-15 · Segundo factor obligatorio y sesión de un día
 
 - Agente: Claude Code (claude-opus-5-5), tarea «Llevar segundo factor y revisión completa a tus otros paneles» del canal indep-castorena

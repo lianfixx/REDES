@@ -34,6 +34,13 @@ function miniArchivo(a, quitar = false) {
   return `<div class="arch">${v}<div class="arch-pie"><span class="chico">${esc(a.nombre)} · ${tam(a.bytes)}${a.duracion ? ` · ${Math.round(a.duracion)} s` : ""}</span>
     <span class="fila">${a.estado === "listo" ? `<a class="mini" href="${srcArchivo(a)}?descargar=1">Descargar</a>` : ""}${quitar ? `<button type="button" class="mini" data-quitar="${a.id}">Quitar</button>` : ""}</span></div></div>`;
 }
+// Copia al portapapeles; si el navegador no deja, usa el método viejo y, si tampoco, lo dice.
+async function copiar(texto, listo) {
+  try { await navigator.clipboard.writeText(texto); return aviso(listo); } catch {}
+  const t = document.createElement("textarea"); t.value = texto; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+  document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand("copy"); } catch {} t.remove();
+  aviso(ok ? listo : "No pude copiar. Selecciónalo y cópialo a mano.");
+}
 function aviso(t) { const a = $("#aviso"); a.textContent = t; a.classList.add("ver"); clearTimeout(aviso.t); aviso.t = setTimeout(() => a.classList.remove("ver"), 3400); }
 async function api(ruta, cuerpo) {
   const r = await fetch(ruta, cuerpo === undefined ? { credentials: "same-origin" } :
@@ -564,7 +571,7 @@ function conectar(vista, arg) {
       const url = salio ? prompt("Pega el enlace del post (opcional):") || "" : "";
       await api(`/api/pieza/${arg}/resolver`, { salio, url }); aviso("Anotado.");
     }));
-    $("#copiar-ficha")?.addEventListener("click", async () => { await navigator.clipboard.writeText(actual?.texto || ed.texto.value); aviso("Descripción copiada."); });
+    $("#copiar-ficha")?.addEventListener("click", async () => { await copiar(actual?.texto || ed.texto.value, "Descripción copiada."); });
     $("#salio-ficha")?.addEventListener("click", (ev) => accion(ev, async () => {
       const url = prompt("Pega el enlace del video o post (opcional):") || "";
       await api(`/api/pieza/${arg}/resolver`, { salio: true, url }); aviso("Anotada como publicada.");
@@ -574,7 +581,7 @@ function conectar(vista, arg) {
       const m = [...document.querySelectorAll("[data-ajuste]")].filter((x) => x.checked).map((x) => Number(x.dataset.ajuste));
       try { localStorage.setItem("ajustes:" + arg, JSON.stringify(m)); } catch {}
     }));
-    $("#copiar")?.addEventListener("click", async () => { await navigator.clipboard.writeText(ed.texto.value); aviso("Texto copiado."); });
+    $("#copiar")?.addEventListener("click", async () => { await copiar(ed.texto.value, "Texto copiado."); });
   }
   $("#comentario")?.addEventListener("submit", (ev) => accion(ev, async () => { await api(`/api/pieza/${arg}/comentario`, Object.fromEntries(new FormData(ev.target))); aviso("Anotado."); }));
   $("#captura")?.addEventListener("submit", (ev) => accion(ev, async () => {
@@ -604,7 +611,7 @@ function conectar(vista, arg) {
     await api("/api/2fa/cambiar", { codigo });
     await cargar(true); pintar(); await activar2fa();
   }, false));
-  $("#copiar-respaldo")?.addEventListener("click", async () => { await navigator.clipboard.writeText(S.respaldoMostrado.join("\n")); aviso("Códigos copiados."); });
+  $("#copiar-respaldo")?.addEventListener("click", async () => { await copiar(S.respaldoMostrado.join("\n"), "Códigos copiados."); });
   $("#salir-todo")?.addEventListener("click", (ev) => accion(ev, async () => { if (!confirm("¿Cerrar la sesión en todos tus equipos?")) return; await api("/api/salir-todo", {}); aviso("Listo."); }));
   $("#agregar-suelto")?.addEventListener("click", () => $("#archivo-suelto").click());
   $("#archivo-suelto")?.addEventListener("change", async (ev) => {
@@ -622,7 +629,7 @@ function conectar(vista, arg) {
     if (S.estado.llave_claude_auto && !confirm("La llave actual deja de servir. ¿Crear una nueva?")) return;
     S.llaveMostrada = (await api("/api/llave-claude", {})).llave;
   }));
-  $("#copiar-llave")?.addEventListener("click", async () => { await navigator.clipboard.writeText(S.llaveMostrada); aviso("Llave copiada."); });
+  $("#copiar-llave")?.addEventListener("click", async () => { await copiar(S.llaveMostrada, "Llave copiada."); });
   $("#revocar-llave")?.addEventListener("click", (ev) => accion(ev, async () => {
     if (!confirm("¿Revocar la llave? Las revisiones automáticas dejan de entrar al panel.")) return;
     await api("/api/llave-claude", { accion: "revocar" }); S.llaveMostrada = null; aviso("Revocada.");
@@ -748,7 +755,7 @@ async function activar2fa() {
       const r = await api("/api/2fa/activar", { codigo: ev.target.codigo.value.trim() });
       d.innerHTML = `<div><h2>Segundo factor activo</h2>${codigosHtml(r.respaldo)}
         <div class="fila" style="margin-top:14px"><button class="boton acento" type="button" id="listo-2fa">Ya los guardé</button></div></div>`;
-      $("#copiar-respaldo").addEventListener("click", async () => { await navigator.clipboard.writeText(r.respaldo.join("\n")); aviso("Códigos copiados."); });
+      $("#copiar-respaldo").addEventListener("click", async () => { await copiar(r.respaldo.join("\n"), "Códigos copiados."); });
       $("#listo-2fa").addEventListener("click", async () => { d.close(); await cargar(); pintar(); aviso("Listo."); });
     } catch (e) { aviso(e.message); if (b) b.disabled = false; }
   });

@@ -127,9 +127,14 @@ await t("segundo factor obligatorio: sin él solo se puede activar; con él la c
   const r2 = await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: rs.toUpperCase().replace("-", " ") }));
   assert.equal(r2.s, 200, JSON.stringify(r2.j));
   assert.equal((await c(req("/api/entrar", { clave: "clave-de-prueba", codigo: rs }))).s, 401, "el respaldo se gasta");
-  assert.equal(JSON.parse(env.ALMACEN.m.get("totp_estado")).respaldo.length, 9);
+  // Si confunde o, l o b con 0, 1 u 8, el código igual sirve.
+  const rc = act.j.respaldo.slice(1).find((x) => /[olb]/.test(x)) || act.j.respaldo[1];
+  const c2 = conIp(llamar(env), "10.0.0.24");
+  const r3 = await c2(req("/api/entrar", { clave: "clave-de-prueba", codigo: rc.replace(/o/g, "0").replace(/l/g, "1").replace(/b/g, "8").toUpperCase() }));
+  assert.equal(r3.s, 200, JSON.stringify(r3.j));
+  assert.equal(JSON.parse(env.ALMACEN.m.get("totp_estado")).respaldo.length, 8);
   const est = (await c(req("/api/estado", undefined, { Cookie: g }))).j.segundo_factor;
-  assert.equal(est.respaldo, 9); assert.ok(est.desde);
+  assert.equal(est.respaldo, 8); assert.ok(est.desde);
 });
 
 await t("segundo factor: respaldos nuevos y cambio de teléfono piden un código vigente", async () => {
