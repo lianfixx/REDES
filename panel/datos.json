@@ -1,5 +1,5 @@
 {
- "generado": "2026-12-13",
+ "generado": "2026-12-15",
  "redes": {
   "x": {
    "skill": "x-viral",
@@ -736,7 +736,7 @@
    "skill": "linkedin-pro",
    "red": "linkedin",
    "version_skill": "1.0.0",
-   "actualizado": "2026-11-19",
+   "actualizado": "2026-12-14",
    "cuentas": [
     {
      "espacio": "personal",
@@ -833,6 +833,21 @@
      "url": "https://www.linkedin.com/feed/update/urn:li:activity:7528132303097692160/",
      "idea_matriz": "",
      "huella_texto": "612d43e2bf521b30ac8654af31c7a92a838ea1a035038eba445b19a8d0aa8905",
+     "metricas": {
+      "capturado": "",
+      "fuente": "",
+      "valores": {}
+     }
+    },
+    {
+     "id": "2026-W51-eub",
+     "fecha": "2026-12-14T18:10:00-06:00",
+     "espacio": "personal",
+     "pilar": "carrera",
+     "formato": "documento",
+     "url": "https://www.linkedin.com/posts/emiliano-milla_reconocimiento-eub-2026-ugcPost-7538394753013383168-F47s/",
+     "idea_matriz": "",
+     "huella_texto": "aa1d32634cfff7bfd38c91279ac09b881333888885a9734c4938aabf706a0e67",
      "metricas": {
       "capturado": "",
       "fuente": "",
