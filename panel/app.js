@@ -34,9 +34,9 @@ function miniArchivo(a, quitar = false) {
   return `<div class="arch">${v}<div class="arch-pie"><span class="chico">${esc(a.nombre)} · ${tam(a.bytes)}${a.duracion ? ` · ${Math.round(a.duracion)} s` : ""}</span>
     <span class="fila">${a.estado === "listo" ? `<a class="mini" href="${srcArchivo(a)}?descargar=1">Descargar</a>` : ""}${quitar ? `<button type="button" class="mini" data-quitar="${a.id}">Quitar</button>` : ""}</span></div></div>`;
 }
-// Copia al portapapeles; si el navegador no deja, usa el método viejo y, si tampoco, lo dice.
+// Copia al portapapeles; si el navegador no deja o no contesta en 1.5 s, usa el método viejo y, si tampoco, lo dice.
 async function copiar(texto, listo) {
-  try { await navigator.clipboard.writeText(texto); return aviso(listo); } catch {}
+  try { await Promise.race([navigator.clipboard.writeText(texto), new Promise((_, no) => setTimeout(no, 1500))]); return aviso(listo); } catch {}
   const t = document.createElement("textarea"); t.value = texto; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
   document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand("copy"); } catch {} t.remove();
   aviso(ok ? listo : "No pude copiar. Selecciónalo y cópialo a mano.");
